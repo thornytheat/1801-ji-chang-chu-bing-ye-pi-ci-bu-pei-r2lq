@@ -1,0 +1,14 @@
+deice_TITLE = '机场除冰液批次补配'
+deice_ROLE = '机场地服配液员'
+deice_DOCUMENT = '机坪配液任务'
+deice_OUTCOME = '回收液补醇量'
+deice_UNIT = '升'
+deice_ACTION = '补配乙二醇'
+deice_HOLD = '封存来源异常原液'
+deice_BASE_CAPACITY = 160
+deice_CAPACITY_LABEL = '移动罐车剩余升数'
+deice_AREA_NAMES = ('北远机坪', '南货坪', '东滑行道')
+deice_BRIEF = '罐车补配先核来源，再估足量并核实移动罐车可用容量。'
+deice_FIELDS = (('glycol', '回收乙二醇浓度', '18', '42'), ('icing', '积冰厚度', '1', '14'), ('holdover', '保护间隔', '12', '48'), ('volume', '待配原液', '22', '64'))
+deice_ALGORITHM = 'ridge'
+deice_CLASSIFICATION = False
