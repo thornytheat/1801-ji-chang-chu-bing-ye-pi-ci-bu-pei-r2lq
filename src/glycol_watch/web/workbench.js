@@ -2,11 +2,13 @@ import {draw} from './plot.js';
 
 const $ = id => document.getElementById(id);
 const statusLabels = {scheduled:'已排入',manual:'人工复核',waiting:'等待容量',monitor:'持续观测',held:'分区暂停'};
+const retestLabels = {allocated:'本班复测',deferred:'名额不足',not_needed:'无需复测',area_unavailable:'分区暂停'};
 const reasonLabels = {AREA_UNAVAILABLE:'分区暂停',CAPACITY_SHORTFALL:'容量不足',BELOW_ACTION_THRESHOLD:'低于处置阈值',
   CAPACITY_RESERVED:'已预留容量',OUTSIDE_READING_ENVELOPE:'读数超出适用范围',AREA_WITHOUT_HISTORY:'分区缺少历史',
   OUTSIDE_TRAINING_SUPPORT:'超出训练支持',CALIBRATION_REVIEW:'校准样本不足'};
 const numbers = new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2});
 let catalog, active, selected = '', revision = 0, serial = 0, operatorKey = '', ready = false;
+let retestDoc = null, signMode = 'plan';
 
 function node(tag, content, type) {
   const out = document.createElement(tag);
@@ -134,7 +136,37 @@ $('export').addEventListener('click',()=>{
 });
 $('issue').addEventListener('click',()=>{
   if(!ready)return;
+  signMode='plan';
   $('sign-summary').textContent=`共 ${active.summary.total} 笔，预留 ${active.summary.used}，预计下一版 v${revision+1}。`;
+  $('sign-error').textContent='';$('sign-dialog').showModal();
+});
+$('retest-tools').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const button=$('retest');button.disabled=true;$('retest-issue').disabled=true;retestDoc=null;
+  try{
+    const {capacity,unavailable}=active.scenario;
+    const result=await post('/api/retest',{slots:Number($('slots').value),capacity,unavailable});
+    retestDoc=result;
+    const summary=result.quota.summary;
+    const rows=result.quota.placements.filter(row=>row.state==='allocated'||row.state==='deferred');
+    $('retest-status').replaceChildren(node('span',
+      `本班复测 ${summary.allocated} · 覆盖缺醇 ${formatted(summary.covered_exposure)} 升 · 连带 ${formatted(summary.collateral)} 升 · 释放 ${summary.released} 个名额`));
+    $('detail-area').textContent='复测安排';
+    const panel=node('div');
+    panel.append(node('h3','复测名额'),
+      node('p',`名额 ${summary.slots} · 已用 ${summary.allocated} · 停用区释放 ${summary.released}`),
+      table(['单据','分区','可避免短补','连带等车','处置'],
+        rows.map(row=>[row.reference,row.area,`${formatted(row.exposure)} 升`,formatted(row.displacement),retestLabels[row.state]])));
+    $('record').replaceChildren(panel);
+    $('retest-issue').disabled=false;
+    say(`已安排复测 · ${summary.allocated} 张`);
+  }catch(error){say(error.message,true);$('retest-status').textContent='未安排复测';}
+  finally{button.disabled=false;}
+});
+$('retest-issue').addEventListener('click',()=>{
+  if(!retestDoc)return;
+  signMode='retest';
+  $('sign-summary').textContent=`复测方案：名额 ${retestDoc.quota.summary.slots}，复测 ${retestDoc.quota.summary.allocated} 张，预计下一版 v${revision+1}。`;
   $('sign-error').textContent='';$('sign-dialog').showModal();
 });
 $('cancel').addEventListener('click',()=>$('sign-dialog').close());
@@ -143,8 +175,16 @@ $('sign-form').addEventListener('submit',async event=>{
   if(!operator){$('sign-error').textContent='请输入签发人。';return;}
   if(!operatorKey)operatorKey=crypto.randomUUID?crypto.randomUUID():`${Date.now()}-${crypto.getRandomValues(new Uint32Array(2)).join('-')}`;
   $('confirm').disabled=true;
-  try{const receipt=await post('/api/issue',{...active.scenario,fingerprint:active.fingerprint,operator,key:operatorKey,expected_revision:revision});
-    revision=receipt.revision;metrics();$('sign-dialog').close();say(`已签发 v${revision} · ${receipt.fingerprint.slice(0,10)}`);$('issue').disabled=true;
+  try{
+    const {capacity,unavailable}=active.scenario;
+    const isRetest=signMode==='retest'&&retestDoc;
+    const receipt=isRetest
+      ? await post('/api/retest/issue',{slots:Number($('slots').value),capacity,unavailable,
+          fingerprint:retestDoc.fingerprint,operator,key:operatorKey+'-retest',expected_revision:revision})
+      : await post('/api/issue',{...active.scenario,fingerprint:active.fingerprint,operator,key:operatorKey,expected_revision:revision});
+    revision=receipt.revision;metrics();$('sign-dialog').close();
+    say(`已签发${isRetest?'复测方案':''} v${revision} · ${receipt.fingerprint.slice(0,10)}`);
+    $('issue').disabled=true;if(isRetest){$('retest-issue').disabled=true;retestDoc=null;}
   }catch(error){$('sign-error').textContent=error.message;try{revision=(await request('/api/plan')).revision;metrics();}catch{}}
   finally{$('confirm').disabled=false;}
 });

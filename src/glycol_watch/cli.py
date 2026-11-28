@@ -19,6 +19,11 @@ def deice_main(arguments=None):
         deice_task.add_argument('--unavailable',action='append',default=[])
         if name=='export':
             deice_task.add_argument('destination',type=Path)
+    deice_retest = deice_actions.add_parser('retest')
+    deice_retest.add_argument('--slots',type=int,default=0)
+    deice_retest.add_argument('--capacity',type=int,default=deice_BASE_CAPACITY)
+    deice_retest.add_argument('--unavailable',action='append',default=[])
+    deice_retest.add_argument('--records',type=Path)
     deice_detail = deice_actions.add_parser('record')
     deice_detail.add_argument('reference')
     deice_config = deice_command.parse_args(arguments)
@@ -32,6 +37,9 @@ def deice_main(arguments=None):
             report=session.explain(deice_config.reference)
         elif deice_config.command=='plan':
             report=session.document(deice_config.capacity,deice_config.unavailable)
+        elif deice_config.command=='retest':
+            deice_records=session.load_retest_records(deice_config.records) if deice_config.records else ()
+            report=session.retest(deice_config.slots,deice_config.capacity,deice_config.unavailable,deice_records)
         elif deice_config.command=='compare':
             report=session.difference(deice_config.capacity,deice_config.unavailable)
         else:

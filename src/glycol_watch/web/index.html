@@ -21,6 +21,12 @@
     <button type="button" class="secondary" id="issue" disabled>签发方案</button>
     <output id="feedback" aria-live="polite">正在加载单据</output>
   </form>
+  <form id="retest-tools" class="tools">
+    <label for="slots">复测名额<input id="slots" type="number" min="0" max="5000" value="0" required></label>
+    <button type="submit" id="retest">安排复测</button>
+    <button type="button" class="secondary" id="retest-issue" disabled>签发复测方案</button>
+    <span id="retest-status">未安排复测</span>
+  </form>
   <main class="workbench">
     <section id="metrics" class="metrics kpis" aria-label="批次指标"></section>
     <section class="panel chartshell"><div class="paneltop"><h2>状态轨迹</h2><span id="chart-legend">模型证据</span></div>

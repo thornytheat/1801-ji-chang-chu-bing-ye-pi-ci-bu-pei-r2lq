@@ -12,6 +12,8 @@ from .mix_validation.service import deice_calibrate, deice_evaluate, deice_bench
 from .tow_drift.service import deice_watch, deice_conditional_population, deice_isolate_mix, deice_paired_historical_reasons, deice_observable_shift_alerts
 from .tanker_load.service import deice_build_plan, deice_judge, deice_affected, deice_reserve_sensitivity, deice_availability_impact
 from .dispatch_receipt.service import deice_fingerprint
+from .retest_quota.service import deice_retest_quota, deice_build_trial, deice_trial_stale, deice_clock_time
+from .retest_quota.contracts import deice_RetestRecord
 
 deice_DATA = Path(__file__).resolve().parents[2]/'sample_data'
 deice_DEFAULT_INPUT = deice_DATA/'glycol_watch-business-export.csv'
@@ -101,3 +103,54 @@ class Session:
         before = self.preview()[1]
         after = self.preview(capacity,unavailable)[1]
         return {'before':before.summary(),'after':after.summary(),'changed':deice_affected(before,after)}
+
+    def _retest_quota(self, slots, capacity, unavailable):
+        return deice_retest_quota(self.candidates,self.by_reference,self.geometry,{row.area for row in self.training},
+                                  self.calibration,self.model,slots,capacity,unavailable)
+
+    def retest(self, slots=0, capacity=deice_BASE_CAPACITY, unavailable=(), records=()):
+        """安排本班复测，套用已收件读数重排后返回试算。"""
+        quota = self._retest_quota(slots,capacity,unavailable)
+        trial,retested = deice_build_trial(self.by_reference,self.clock.scored,self.data_key,quota,records)
+        candidates = tuple(self._rejudge(retested[item.reference]) if item.reference in retested else item
+                           for item in self.candidates)
+        plan = deice_build_plan(candidates,capacity,unavailable)
+        scenario = {'capacity':capacity,'unavailable':sorted(set(unavailable)),
+                    'slots':slots,'trial':trial.fingerprint}
+        return {'quota':quota.public(),'trial':trial.public(),
+                'fingerprint':deice_fingerprint({'source':self.data_key,'scenario':scenario}),
+                'summary':plan.summary(),'queue':[item.public() for item in plan.queue]}
+
+    def retest_document(self, slots, capacity=deice_BASE_CAPACITY, unavailable=(), records=()):
+        """把复测重排后的方案封装为可签发文书；指纹绑定试算。"""
+        report = self.retest(slots,capacity,unavailable,records)
+        scenario = {'capacity':capacity,'unavailable':sorted(set(unavailable)),
+                    'slots':slots,'trial':report['trial']['fingerprint']}
+        return {'scenario':scenario,'fingerprint':report['fingerprint'],'summary':report['summary'],
+                'queue':report['queue'],'quota':report['quota'],'trial':report['trial'],
+                'evidence':self.evidence()}
+
+    def _rejudge(self, ticket):
+        return deice_judge(ticket,deice_signal_row(ticket),self.calibration,
+                           deice_support_check(deice_signal_row(ticket),self.geometry,
+                                         {row.area for row in self.training}),self.model)
+
+    def retest_stale(self, trial, slots=0, capacity=deice_BASE_CAPACITY, unavailable=()):
+        """上游单据版本或复测安排变化后，旧试算作废。"""
+        return deice_trial_stale(trial,self.data_key,self._retest_quota(slots,capacity,unavailable))
+
+    @staticmethod
+    def load_retest_records(path):
+        """读取复测记录文件：JSON 数组，每项含 reference、revision、received、readings。"""
+        raw = json.loads(Path(path).read_text(encoding='utf-8'))
+        if not isinstance(raw,list):
+            raise ValueError('复测记录须为 JSON 数组')
+        deice_records = []
+        for deice_entry in raw:
+            try:
+                deice_records.append(deice_RetestRecord(deice_entry['reference'],int(deice_entry['revision']),
+                                                        deice_clock_time(deice_entry['received']),
+                                                        tuple(float(v) for v in deice_entry['readings'])))
+            except (KeyError,TypeError,ValueError) as deice_error:
+                raise ValueError('复测记录字段非法') from deice_error
+        return tuple(deice_records)

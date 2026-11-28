@@ -45,3 +45,15 @@ def test_diagnostics_and_records_cite_same_training_window(monkeypatch,tmp_path)
     assert len(deice_horizon['area_impact'])==3
     assert deice_horizon['capacity_sensitivity'][0]['capacity']==0
     assert deice_horizon['timeline']['queued']==deice_horizon['outlier_reasons']['items']
+
+
+def test_workbench_offers_retest_controls(monkeypatch,tmp_path):
+    monkeypatch.setenv('DECISION_LOG',str(tmp_path/'decisions.db'))
+    deice_client=TestClient(app)
+    deice_page=deice_client.get('/').text
+    assert 'retest-tools' in deice_page and '复测名额' in deice_page
+    deice_arranged=deice_client.post('/api/retest',json={'slots':3})
+    assert deice_arranged.status_code==200
+    deice_body=deice_arranged.json()
+    assert deice_body['quota']['summary']['allocated']==3
+    assert sum(row['units'] for row in deice_body['queue'])==deice_body['summary']['used']

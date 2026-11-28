@@ -12,6 +12,8 @@ from .workflow import Session,deice_DEFAULT_INPUT,deice_DEFAULT_CLOCK
 from .profile import deice_TITLE,deice_ROLE,deice_DOCUMENT,deice_OUTCOME,deice_UNIT,deice_ACTION,deice_HOLD,deice_BASE_CAPACITY,deice_CAPACITY_LABEL,deice_AREA_NAMES,deice_BRIEF
 from .dispatch_receipt.service import deice_ReceiptStore, deice_export_plan, deice_verify_receipt_chain, deice_signed_batch_totals, deice_signed_review_queue
 from .dispatch_receipt.contracts import deice_ReplayConflict, deice_StalePlan
+from .retest_quota.contracts import deice_RetestRecord
+from .retest_quota.service import deice_clock_time
 
 app = FastAPI(title=deice_TITLE,description=deice_BRIEF,version='1.0.0')
 deice_WEB = Path(__file__).with_name('web')
@@ -22,6 +24,22 @@ class deice_Scenario(BaseModel):
     unavailable: list[str] = Field(default_factory=list, max_length=3)
 
 class deice_Issue(deice_Scenario):
+    fingerprint: str = Field(min_length=64,max_length=64)
+    key: str = Field(min_length=4,max_length=96)
+    operator: str = Field(min_length=1,max_length=64)
+    expected_revision: int = Field(ge=0)
+
+class deice_RetestReading(BaseModel):
+    reference: str = Field(min_length=1,max_length=48)
+    revision: int = Field(ge=1,le=9999)
+    received: str
+    readings: list[float] = Field(min_length=4,max_length=4)
+
+class deice_RetestRequest(deice_Scenario):
+    slots: int = Field(ge=0,le=5000)
+    records: list[deice_RetestReading] = Field(default_factory=list)
+
+class deice_RetestIssue(deice_RetestRequest):
     fingerprint: str = Field(min_length=64,max_length=64)
     key: str = Field(min_length=4,max_length=96)
     operator: str = Field(min_length=1,max_length=64)
@@ -76,6 +94,33 @@ def deice_active_plan():
 def scenario(request:deice_Scenario):
     session = current()
     return {'report':deice_preview(session,request),'comparison':session.difference(request.capacity,request.unavailable)}
+
+@app.post('/api/retest')
+def deice_retest(request:deice_RetestRequest):
+    try:
+        records = tuple(deice_RetestRecord(row.reference,row.revision,deice_clock_time(row.received),tuple(row.readings))
+                        for row in request.records)
+        return current().retest(request.slots,request.capacity,request.unavailable,records)
+    except ValueError as deice_error:
+        raise HTTPException(status_code=422,detail=str(deice_error)) from deice_error
+
+@app.post('/api/retest/issue')
+def deice_retest_issue(request:deice_RetestIssue):
+    try:
+        records = tuple(deice_RetestRecord(row.reference,row.revision,deice_clock_time(row.received),tuple(row.readings))
+                        for row in request.records)
+        report = current().retest_document(request.slots,request.capacity,request.unavailable,records)
+    except ValueError as deice_error:
+        raise HTTPException(status_code=422,detail=str(deice_error)) from deice_error
+    if report['fingerprint']!=request.fingerprint:
+        raise HTTPException(status_code=409,detail='试算已变更，请重算后签发')
+    try:
+        deice_entry,deice_created = deice_storage().publish(request.key,request.operator,request.expected_revision,report)
+    except (deice_StalePlan,deice_ReplayConflict) as deice_error:
+        raise HTTPException(status_code=409,detail=str(deice_error)) from deice_error
+    except ValueError as deice_error:
+        raise HTTPException(status_code=422,detail=str(deice_error)) from deice_error
+    return JSONResponse(deice_entry.public(),status_code=201 if deice_created else 200)
 
 @app.get('/api/records/{reference}')
 def deice_record(reference:str):
